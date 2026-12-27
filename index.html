@@ -16,7 +16,7 @@
     button { padding: 10px 16px; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
     .btn-connect { background: #2e7d32; color: white; }
     .btn-disconnect { background: #c62828; color: white; }
-    .btn-cmd { background: #1565c0; color: white; margin: 4px; }
+    .btn-cmd { background: #1565c0; color: white; margin: 4px 0; width: 100%; text-align: left; }
     .btn-cmd.off { background: #757575; }
     .btn-cmd.active { background: #2e7d32; }
     .btn-cmd:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -98,23 +98,20 @@
 
     <h3 style="margin-top:16px;">Управление</h3>
     <div class="control-row">
-      <button class="btn-cmd" id="ventOn">Вентиляция ВКЛ</button>
-      <button class="btn-cmd off" id="ventOff">Вентиляция ВЫКЛ</button>
+      <button class="btn-cmd off" id="btnVent" onclick="toggleCmd('VENT')">Вентиляция: ВЫКЛ</button>
     </div>
     <div class="control-row">
-      <button class="btn-cmd" id="pumpOn">Полив ВКЛ</button>
-      <button class="btn-cmd off" id="pumpOff">Полив ВЫКЛ</button>
+      <button class="btn-cmd off" id="btnPump" onclick="toggleCmd('PUMP')">Полив: ВЫКЛ</button>
     </div>
     <div class="control-row">
-      <button class="btn-cmd" id="humOn">Увлажнение ВКЛ</button>
-      <button class="btn-cmd off" id="humOff">Увлажнение ВЫКЛ</button>
+      <button class="btn-cmd off" id="btnHum" onclick="toggleCmd('HUM')">Увлажнение: ВЫКЛ</button>
     </div>
 
     <div style="margin-top:12px;">
       <div class="sensor-label">Фитолента: <span id="ledLabel">0%</span></div>
       <div class="slider-row">
         <input type="range" id="ledSlider" min="0" max="100" value="0">
-        <button class="btn-cmd" id="ledApply">Применить</button>
+        <button class="btn-cmd" id="ledApply" style="width:auto; margin:0;">Применить</button>
       </div>
     </div>
 
@@ -127,7 +124,7 @@
       <h3 id="chartTitle">График</h3>
       <canvas id="chartCanvas"></canvas>
       <div style="text-align:right; margin-top:12px;">
-        <button class="btn-cmd off" onclick="closeChart()">Закрыть</button>
+        <button class="btn-cmd off" onclick="closeChart()" style="width:auto;">Закрыть</button>
       </div>
     </div>
   </div>
@@ -207,17 +204,20 @@
       document.getElementById('air').textContent = d.air;
       document.getElementById('light').textContent = d.light + ' лм';
 
-      document.getElementById('ventOn').classList.toggle('active', d.vent);
-      document.getElementById('ventOff').classList.toggle('active', !d.vent);
-      document.getElementById('ventOff').classList.toggle('off', !d.vent);
+      const btnVent = document.getElementById('btnVent');
+      btnVent.textContent = 'Вентиляция: ' + (d.vent ? 'ВКЛ' : 'ВЫКЛ');
+      btnVent.classList.toggle('active', d.vent);
+      btnVent.classList.toggle('off', !d.vent);
 
-      document.getElementById('pumpOn').classList.toggle('active', d.pump);
-      document.getElementById('pumpOff').classList.toggle('active', !d.pump);
-      document.getElementById('pumpOff').classList.toggle('off', !d.pump);
+      const btnPump = document.getElementById('btnPump');
+      btnPump.textContent = 'Полив: ' + (d.pump ? 'ВКЛ' : 'ВЫКЛ');
+      btnPump.classList.toggle('active', d.pump);
+      btnPump.classList.toggle('off', !d.pump);
 
-      document.getElementById('humOn').classList.toggle('active', d.hum_state);
-      document.getElementById('humOff').classList.toggle('active', !d.hum_state);
-      document.getElementById('humOff').classList.toggle('off', !d.hum_state);
+      const btnHum = document.getElementById('btnHum');
+      btnHum.textContent = 'Увлажнение: ' + (d.hum_state ? 'ВКЛ' : 'ВЫКЛ');
+      btnHum.classList.toggle('active', d.hum_state);
+      btnHum.classList.toggle('off', !d.hum_state);
 
       document.getElementById('ledSlider').value = d.led;
       document.getElementById('ledLabel').textContent = d.led + '%';
@@ -350,15 +350,19 @@
       await characteristic.writeValue(encoder.encode(cmd + '\n'));
     }
 
-    async function toggleCmd(type, state) {
+    // Переключатель: одна кнопка вместо двух
+    async function toggleCmd(type) {
       if (!characteristic) { cmdStatusEl.textContent = 'Не подключено'; return; }
       const d = blockData[activeBlock];
-      if (type === 'VENT') d.vent = state;
-      else if (type === 'PUMP') d.pump = state;
-      else if (type === 'HUM') d.hum_state = state;
+
+      let newState;
+      if (type === 'VENT') { d.vent = !d.vent; newState = d.vent; }
+      else if (type === 'PUMP') { d.pump = !d.pump; newState = d.pump; }
+      else if (type === 'HUM')  { d.hum_state = !d.hum_state; newState = d.hum_state; }
+
       refreshPlantUI();
 
-      const cmd = `CMD:${type}:${activeBlock}:${state ? 1 : 0}`;
+      const cmd = `CMD:${type}:${activeBlock}:${newState ? 1 : 0}`;
       await sendCommand(cmd);
       cmdStatusEl.textContent = 'Отправлено: ' + cmd;
     }
@@ -418,13 +422,6 @@
       document.getElementById('chartModal').classList.add('hidden');
       if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
     }
-
-    document.getElementById('ventOn').onclick  = () => toggleCmd('VENT', true);
-    document.getElementById('ventOff').onclick = () => toggleCmd('VENT', false);
-    document.getElementById('pumpOn').onclick  = () => toggleCmd('PUMP', true);
-    document.getElementById('pumpOff').onclick = () => toggleCmd('PUMP', false);
-    document.getElementById('humOn').onclick   = () => toggleCmd('HUM',  true);
-    document.getElementById('humOff').onclick  = () => toggleCmd('HUM',  false);
 
     document.getElementById('ledSlider').addEventListener('input', (e) => {
       document.getElementById('ledLabel').textContent = e.target.value + '%';
