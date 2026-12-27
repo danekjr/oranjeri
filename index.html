@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Умная оранжерея — BLE</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; background: #f5f5f5; }
+    .card { background: white; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .sensor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .sensor-item { background: #f0f7f0; border-radius: 8px; padding: 12px; cursor: pointer; transition: background .15s; }
+    .sensor-item:hover { background: #e3f2e3; }
+    .sensor-label { font-size: 12px; color: #666; }
+    .sensor-value { font-size: 22px; font-weight: bold; margin-top: 4px; }
+    button { padding: 10px 16px; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
+    .btn-connect { background: #2e7d32; color: white; }
+    .btn-disconnect { background: #c62828; color: white; }
+    .btn-cmd { background: #1565c0; color: white; margin: 4px; }
+    .btn-cmd.off { background: #757575; }
+    .btn-cmd.active { background: #2e7d32; }
+    .btn-cmd:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { font-size: 13px; color: #666; margin-top: 8px; }
+    .status.connected { color: #2e7d32; font-weight: bold; }
+    .segments { display: flex; gap: 8px; margin-bottom: 12px; }
+    .segment { flex: 1; text-align: center; padding: 10px; border-radius: 10px; background: #e0e0e0; cursor: pointer; font-weight: 500; }
+    .segment.active { background: #2e7d32; color: white; }
+    .block-tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .block-tab { padding: 8px 14px; border-radius: 8px; background: #e0e0e0; cursor: pointer; font-size: 14px; }
+    .block-tab.active { background: #2e7d32; color: white; }
+    .slider-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+    input[type=range] { flex: 1; }
+    .control-row { margin-bottom: 8px; }
+    .water-yes { color: #2e7d32; }
+    .water-no { color: #c62828; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+      display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000;
+    }
+    .modal {
+      background: white; border-radius: 12px; padding: 16px; width: 100%; max-width: 560px;
+    }
+    .modal h3 { margin: 0 0 12px; }
+    .modal canvas { max-height: 300px; }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h2>🌿 Умная оранжерея (BLE)</h2>
+
+  <div class="card">
+    <button id="btnConnect" class="btn-connect">Подключить BLE-модуль</button>
+    <button id="btnDisconnect" class="btn-disconnect" style="display:none;">Отключить</button>
+    <div id="status" class="status">Не подключено</div>
+  </div>
+
+  <div class="segments">
+    <div class="segment active" id="segMain" onclick="showSegment('main')">Главный блок</div>
+    <div class="segment" id="segPlants" onclick="showSegment('plants')">Блоки растений</div>
+  </div>
+
+  <!-- Главный блок -->
+  <div class="card" id="panelMain">
+    <h3>Показания главного блока</h3>
+    <div class="sensor-grid">
+      <div class="sensor-item" style="grid-column: span 2; cursor: default;">
+        <div class="sensor-label">Наличие воды в баке</div>
+        <div class="sensor-value" id="waterStatus">--</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Блоки растений -->
+  <div class="card hidden" id="panelPlants">
+    <div class="block-tabs" id="blockTabs"></div>
+
+    <h3>Показатели климата</h3>
+    <div class="sensor-grid">
+      <div class="sensor-item" onclick="openChart('TEMP')">
+        <div class="sensor-label">Температура</div>
+        <div class="sensor-value" id="temp">-- °C</div>
+      </div>
+      <div class="sensor-item" onclick="openChart('HUM')">
+        <div class="sensor-label">Влажность</div>
+        <div class="sensor-value" id="hum">-- %</div>
+      </div>
+      <div class="sensor-item" onclick="openChart('AIR')">
+        <div class="sensor-label">Качество воздуха</div>
+        <div class="sensor-value" id="air">--</div>
+      </div>
+      <div class="sensor-item" onclick="openChart('LIGHT')">
+        <div class="sensor-label">Освещённость</div>
+        <div class="sensor-value" id="light">-- лм</div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:16px;">Управление</h3>
+    <div class="control-row">
+      <button class="btn-cmd" id="ventOn">Вентиляция ВКЛ</button>
+      <button class="btn-cmd off" id="ventOff">Вентиляция ВЫКЛ</button>
+    </div>
+    <div class="control-row">
+      <button class="btn-cmd" id="pumpOn">Полив ВКЛ</button>
+      <button class="btn-cmd off" id="pumpOff">Полив ВЫКЛ</button>
+    </div>
+    <div class="control-row">
+      <button class="btn-cmd" id="humOn">Увлажнение ВКЛ</button>
+      <button class="btn-cmd off" id="humOff">Увлажнение ВЫКЛ</button>
+    </div>
+
+    <div style="margin-top:12px;">
+      <div class="sensor-label">Фитолента: <span id="ledLabel">0%</span></div>
+      <div class="slider-row">
+        <input type="range" id="ledSlider" min="0" max="100" value="0">
+        <button class="btn-cmd" id="ledApply">Применить</button>
+      </div>
+    </div>
+
+    <div class="status" id="cmdStatus">Состояние команд: не отправлено</div>
+  </div>
+
+  <!-- Модальное окно графика -->
+  <div class="modal-backdrop hidden" id="chartModal" onclick="if(event.target===this) closeChart()">
+    <div class="modal">
+      <h3 id="chartTitle">График</h3>
+      <canvas id="chartCanvas"></canvas>
+      <div style="text-align:right; margin-top:12px;">
+        <button class="btn-cmd off" onclick="closeChart()">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SERVICE_UUID = '0000ffe0-0000-1000-8000-00805f9b34fb';
+    const CHAR_UUID    = '0000ffe1-0000-1000-8000-00805f9b34fb';
+    const MAX_POINTS   = 60;
+
+    let device = null;
+    let characteristic = null;
+    let lineBuffer = '';
+
+    const PLANT_BLOCKS = [
+      { id: '08', name: 'Блок 1' },
+      { id: '09', name: 'Блок 2' }
+    ];
+    let activeBlock = '08';
+
+    const blockData = {};
+    const history = {};
+
+    PLANT_BLOCKS.forEach(b => {
+      blockData[b.id] = {
+        temp: '--', hum: '--', air: '--', light: '--',
+        vent: false, pump: false, hum_state: false, led: 0
+      };
+      history[b.id] = { TEMP: [], HUM: [], AIR: [], LIGHT: [] };
+    });
+
+    let mainWater = null;
+
+    const statusEl = document.getElementById('status');
+    const cmdStatusEl = document.getElementById('cmdStatus');
+    const btnConnect = document.getElementById('btnConnect');
+    const btnDisconnect = document.getElementById('btnDisconnect');
+
+    if (!('bluetooth' in navigator)) {
+      statusEl.textContent = 'Web Bluetooth не поддерживается. Используйте Chrome или Edge.';
+      btnConnect.disabled = true;
+    }
+
+    btnConnect.addEventListener('click', connect);
+    btnDisconnect.addEventListener('click', disconnect);
+
+    function showSegment(seg) {
+      document.getElementById('panelMain').classList.toggle('hidden', seg !== 'main');
+      document.getElementById('panelPlants').classList.toggle('hidden', seg !== 'plants');
+      document.getElementById('segMain').classList.toggle('active', seg === 'main');
+      document.getElementById('segPlants').classList.toggle('active', seg === 'plants');
+
+      if (seg === 'main') sendCommand('CMD:QUERY:MAIN');
+      else sendCommand(`CMD:QUERY:${activeBlock}`);
+    }
+
+    function renderTabs() {
+      const tabsEl = document.getElementById('blockTabs');
+      tabsEl.innerHTML = '';
+      PLANT_BLOCKS.forEach(b => {
+        const div = document.createElement('div');
+        div.className = 'block-tab' + (b.id === activeBlock ? ' active' : '');
+        div.textContent = b.name;
+        div.onclick = () => {
+          activeBlock = b.id;
+          renderTabs();
+          refreshPlantUI();
+          sendCommand(`CMD:QUERY:${activeBlock}`);
+        };
+        tabsEl.appendChild(div);
+      });
+    }
+
+    function refreshPlantUI() {
+      const d = blockData[activeBlock];
+      document.getElementById('temp').textContent = d.temp + ' °C';
+      document.getElementById('hum').textContent = d.hum + ' %';
+      document.getElementById('air').textContent = d.air;
+      document.getElementById('light').textContent = d.light + ' лм';
+
+      document.getElementById('ventOn').classList.toggle('active', d.vent);
+      document.getElementById('ventOff').classList.toggle('active', !d.vent);
+      document.getElementById('ventOff').classList.toggle('off', !d.vent);
+
+      document.getElementById('pumpOn').classList.toggle('active', d.pump);
+      document.getElementById('pumpOff').classList.toggle('active', !d.pump);
+      document.getElementById('pumpOff').classList.toggle('off', !d.pump);
+
+      document.getElementById('humOn').classList.toggle('active', d.hum_state);
+      document.getElementById('humOff').classList.toggle('active', !d.hum_state);
+      document.getElementById('humOff').classList.toggle('off', !d.hum_state);
+
+      document.getElementById('ledSlider').value = d.led;
+      document.getElementById('ledLabel').textContent = d.led + '%';
+    }
+
+    function refreshMainUI() {
+      const el = document.getElementById('waterStatus');
+      if (mainWater === null) {
+        el.textContent = '--';
+        el.className = 'sensor-value';
+      } else if (mainWater) {
+        el.textContent = 'Вода есть';
+        el.className = 'sensor-value water-yes';
+      } else {
+        el.textContent = 'Воды нет';
+        el.className = 'sensor-value water-no';
+      }
+    }
+
+    async function connect() {
+      try {
+        statusEl.textContent = 'Поиск устройства...';
+        device = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [SERVICE_UUID] }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        device.addEventListener('gattserverdisconnected', onDisconnected);
+        statusEl.textContent = 'Подключение к GATT...';
+
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        characteristic = await service.getCharacteristic(CHAR_UUID);
+
+        await characteristic.startNotifications();
+        characteristic.addEventListener('characteristicvaluechanged', onNotify);
+
+        statusEl.textContent = 'Подключено: ' + (device.name || 'BLE');
+        statusEl.className = 'status connected';
+        btnConnect.style.display = 'none';
+        btnDisconnect.style.display = 'inline-block';
+
+        PLANT_BLOCKS.forEach(b => {
+          blockData[b.id] = {
+            temp: '--', hum: '--', air: '--', light: '--',
+            vent: false, pump: false, hum_state: false, led: 0
+          };
+          history[b.id] = { TEMP: [], HUM: [], AIR: [], LIGHT: [] };
+        });
+        mainWater = null;
+        refreshPlantUI();
+        refreshMainUI();
+
+        await sendCommand('CMD:QUERY:MAIN');
+        await sendCommand(`CMD:QUERY:${activeBlock}`);
+      } catch (e) {
+        statusEl.textContent = 'Ошибка: ' + e.message;
+        statusEl.className = 'status';
+      }
+    }
+
+    function onDisconnected() {
+      statusEl.textContent = 'Устройство отключено';
+      statusEl.className = 'status';
+      btnConnect.style.display = 'inline-block';
+      btnDisconnect.style.display = 'none';
+      characteristic = null;
+    }
+
+    async function disconnect() {
+      if (device && device.gatt.connected) device.gatt.disconnect();
+    }
+
+    function onNotify(event) {
+      const decoder = new TextDecoder();
+      const value = event.target.value;
+      lineBuffer += decoder.decode(value, { stream: true });
+
+      let idx;
+      while ((idx = lineBuffer.indexOf('\n')) >= 0) {
+        const line = lineBuffer.slice(0, idx).trim();
+        lineBuffer = lineBuffer.slice(idx + 1);
+        handleLine(line);
+      }
+    }
+
+    function handleLine(line) {
+      if (line.startsWith('DATA:MAIN:')) {
+        const rest = line.substring(10);
+        const kv = rest.split(':');
+        if (kv.length === 2 && kv[0] === 'WATER') {
+          mainWater = kv[1].trim() === '1';
+          refreshMainUI();
+        }
+        return;
+      }
+
+      if (line.startsWith('DATA:')) {
+        const rest = line.substring(5);
+        const firstColon = rest.indexOf(':');
+        if (firstColon < 0) return;
+        const addr = rest.substring(0, firstColon);
+        if (!blockData[addr]) return;
+        const parts = rest.substring(firstColon + 1).split(',');
+        const now = Date.now();
+
+        for (const p of parts) {
+          const kv = p.split(':');
+          if (kv.length !== 2) continue;
+          const key = kv[0].trim(), val = kv[1].trim();
+          const numVal = parseFloat(val);
+          if (key === 'TEMP') blockData[addr].temp = val;
+          else if (key === 'HUM') blockData[addr].hum = val;
+          else if (key === 'AIR') blockData[addr].air = val;
+          else if (key === 'LIGHT') blockData[addr].light = val;
+
+          if (['TEMP','HUM','AIR','LIGHT'].includes(key) && !isNaN(numVal)) {
+            const arr = history[addr][key];
+            arr.push({ t: now, v: numVal });
+            if (arr.length > MAX_POINTS) arr.shift();
+          }
+        }
+        if (addr === activeBlock) refreshPlantUI();
+      }
+    }
+
+    async function sendCommand(cmd) {
+      if (!characteristic) return;
+      const encoder = new TextEncoder();
+      await characteristic.writeValue(encoder.encode(cmd + '\n'));
+    }
+
+    async function toggleCmd(type, state) {
+      if (!characteristic) { cmdStatusEl.textContent = 'Не подключено'; return; }
+      const d = blockData[activeBlock];
+      if (type === 'VENT') d.vent = state;
+      else if (type === 'PUMP') d.pump = state;
+      else if (type === 'HUM') d.hum_state = state;
+      refreshPlantUI();
+
+      const cmd = `CMD:${type}:${activeBlock}:${state ? 1 : 0}`;
+      await sendCommand(cmd);
+      cmdStatusEl.textContent = 'Отправлено: ' + cmd;
+    }
+
+    async function sendLightCmd(pct) {
+      if (!characteristic) { cmdStatusEl.textContent = 'Не подключено'; return; }
+      blockData[activeBlock].led = pct;
+      refreshPlantUI();
+      const cmd = `CMD:LIGHT:${activeBlock}:${pct}`;
+      await sendCommand(cmd);
+      cmdStatusEl.textContent = 'Отправлено: ' + cmd;
+    }
+
+    let chartInstance = null;
+
+    function openChart(key) {
+      const labels = { TEMP: 'Температура (°C)', HUM: 'Влажность (%)', AIR: 'Качество воздуха', LIGHT: 'Освещённость (лм)' };
+      const units  = { TEMP: '°C', HUM: '%', AIR: '', LIGHT: 'лм' };
+
+      document.getElementById('chartTitle').textContent =
+        `${PLANT_BLOCKS.find(b => b.id === activeBlock).name} — ${labels[key]}`;
+
+      const data = history[activeBlock][key];
+      const ctx = document.getElementById('chartCanvas').getContext('2d');
+
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: data.map(p => new Date(p.t).toLocaleTimeString()),
+          datasets: [{
+            label: labels[key],
+            data: data.map(p => p.v),
+            borderColor: '#2e7d32',
+            backgroundColor: 'rgba(46,125,50,0.15)',
+            fill: true,
+            tension: 0.3,
+            pointRadius: 2
+          }]
+        },
+        options: {
+          responsive: true,
+          scales: {
+            y: {
+              title: { display: true, text: units[key] },
+              beginAtZero: key !== 'TEMP'
+            }
+          }
+        }
+      });
+
+      document.getElementById('chartModal').classList.remove('hidden');
+    }
+
+    function closeChart() {
+      document.getElementById('chartModal').classList.add('hidden');
+      if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+    }
+
+    document.getElementById('ventOn').onclick  = () => toggleCmd('VENT', true);
+    document.getElementById('ventOff').onclick = () => toggleCmd('VENT', false);
+    document.getElementById('pumpOn').onclick  = () => toggleCmd('PUMP', true);
+    document.getElementById('pumpOff').onclick = () => toggleCmd('PUMP', false);
+    document.getElementById('humOn').onclick   = () => toggleCmd('HUM',  true);
+    document.getElementById('humOff').onclick  = () => toggleCmd('HUM',  false);
+
+    document.getElementById('ledSlider').addEventListener('input', (e) => {
+      document.getElementById('ledLabel').textContent = e.target.value + '%';
+    });
+    document.getElementById('ledApply').addEventListener('click', () => {
+      const pct = parseInt(document.getElementById('ledSlider').value, 10);
+      sendLightCmd(pct);
+    });
+
+    renderTabs();
+    refreshPlantUI();
+    refreshMainUI();
+  </script>
+</body>
+</html>
